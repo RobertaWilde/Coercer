@@ -1,0 +1,17 @@
+{
+  "root": "/home/dev/feedback/uid63760",
+  "B": "/home/dev/feedback/uid63760",
+  "sha": "716ac4241848ad6d754779a397404a1248220937",
+  "wslDistro": "Ubuntu-26.04",
+  "source": {
+    "owner": "p0dalirius",
+    "repo": "Coercer",
+    "sha": "716ac4241848ad6d754779a397404a1248220937"
+  },
+  "fork": {
+    "owner": "RobertaWilde",
+    "repo": "Coercer",
+    "cloneUrl": "https://github.com/RobertaWilde/Coercer.git"
+  },
+  "at": "2026-12-02T16:27:24.523Z"
+}

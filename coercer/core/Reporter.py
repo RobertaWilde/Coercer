@@ -15,6 +15,8 @@ import xlsxwriter
 
 from coercer.models.MSPROTOCOLRPCCALL import MSPROTOCOLRPCCALL
 from coercer.structures import EscapeCodes
+from coercer.structures.AuthFailure import (AuthFailureCategory, AuthResult,
+                                            classify_auth_failure)
 from coercer.structures.TestResult import TestResult
 
 
@@ -80,6 +82,7 @@ class Reporter(object):
         self.options = options
         self.verbose = verbose
         self.test_results = {}
+        self.auth_failures = []
 
     # Args can be strings, or tuples (string, escape code)
     @should_print
@@ -236,6 +239,55 @@ class Reporter(object):
             symbol=(symbol, escape_code),
             **kwargs,
         )
+
+    def report_auth_failure(
+        self,
+        target=None,
+        result=None,
+        error=None,
+        method=None,
+        context=None,
+        **kwargs
+    ):
+        """Print and retain an authentication failure classification.
+
+        The category is always included in the output so callers can tell a
+        protocol problem from bad credentials. Unrecognised errors are shown
+        as ``unknown``.
+        """
+        if result is None:
+            if error is None:
+                error = RuntimeError("Unknown authentication failure")
+            result = AuthResult.failure_result(
+                error=error, method=method, target=target
+            )
+
+        if result.success:
+            return result
+
+        category = result.category or AuthFailureCategory.UNKNOWN
+        entry = result.to_dict()
+        if context is not None:
+            entry["context"] = context
+        self.auth_failures.append(entry)
+
+        message = "Authentication failure classified as '%s' (category=%s, method=%s)" % (
+            category.value,
+            category.value,
+            result.method.value,
+        )
+        if context is not None:
+            message += " during %s" % context
+        if target is not None:
+            message += " for target '%s'" % target
+        if result.detail:
+            message += ": %s" % result.detail
+        self.print_error(message, **kwargs)
+        return result
+
+    report_authentication_failure = report_auth_failure
+    print_auth_failure = report_auth_failure
+    print_authentication_failure = report_auth_failure
 
     def report_test_result(
         self,
@@ -456,3 +508,17 @@ class Reporter(object):
         # Closing the connection
         conn.close()
         self.print_info("Results exported to SQLITE3 db in '%s'" % path_to_file)
+
+
+class _DefaultReporterOptions(object):
+    log_file = None
+    minimum_log_level = 0
+    verbose = False
+    debug = False
+    disable_escape_codes = True
+    mode = None
+
+
+# Importers such as coercer.network.smb expect a module-level reporter. The
+# CLI replaces this instance through create_reporter() after parsing options.
+reporter = Reporter(_DefaultReporterOptions(), verbose=False)

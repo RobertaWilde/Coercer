@@ -10,6 +10,14 @@ from concurrent.futures import ThreadPoolExecutor
 
 from coercer.core.Reporter import reporter
 from coercer.network.Listener import Listener
+from coercer.network.auth import (AuthFailureCategory, AuthResult,
+                                  AuthenticationMethod,
+                                  authenticate_with_negotiation,
+                                  authentication_methods_to_try,
+                                  classify_auth_failure,
+                                  classify_authentication_failure,
+                                  classify_failure, negotiate_auth_method,
+                                  negotiate_authentication_method)
 from coercer.structures.TestResult import TestResult
 
 

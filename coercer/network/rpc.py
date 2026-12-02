@@ -12,6 +12,7 @@ from impacket.dcerpc.v5.rpcrt import RPC_C_AUTHN_LEVEL_PKT_PRIVACY
 from impacket.uuid import uuidtup_to_bin
 
 from coercer.core.Reporter import reporter
+from coercer.network.auth import negotiate_auth_method
 from coercer.structures import EscapeCodes
 
 
@@ -101,6 +102,13 @@ def can_bind_to_interface_on_port(target, port, credentials, uuid, version):
             prefix="      ",
             verbose=True,
         )
+        reporter.report_auth_failure(
+            target=target,
+            error=e,
+            method=negotiate_auth_method(credentials),
+            context="DCERPC TCP connection",
+            verbose=True,
+        )
         return False
 
     reporter.print_in_progress(
@@ -116,6 +124,13 @@ def can_bind_to_interface_on_port(target, port, credentials, uuid, version):
         reporter.print_error(
             "Something went wrong, check error status => %s" % str(e),
             prefix="      ",
+            verbose=True,
+        )
+        reporter.report_auth_failure(
+            target=target,
+            error=e,
+            method=negotiate_auth_method(credentials),
+            context="DCERPC interface bind",
             verbose=True,
         )
         if "STATUS_PIPE_DISCONNECTED" in str(e):

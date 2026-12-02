@@ -11,7 +11,115 @@ from impacket.smbconnection import (SMB2_DIALECT_002, SMB2_DIALECT_21,
 from impacket.uuid import uuidtup_to_bin
 
 from coercer.core.Reporter import reporter
+from coercer.network.auth import (AuthFailureCategory, AuthResult,
+                                  AuthenticationMethod,
+                                  authentication_methods_to_try,
+                                  classify_auth_failure,
+                                  is_authentication_mechanism_error,
+                                  negotiate_auth_method)
 from coercer.structures import EscapeCodes
+
+
+def _smb_login(smbClient, credentials, auth_method):
+    if auth_method == AuthenticationMethod.KERBEROS:
+        smbClient.kerberosLogin(
+            credentials.username,
+            credentials.password,
+            credentials.domain,
+            credentials.lmhash,
+            credentials.nthash,
+            getattr(credentials, "aesKey", None),
+            getattr(credentials, "kdcHost", None),
+        )
+    else:
+        smbClient.login(
+            user=credentials.username,
+            password=credentials.password,
+            domain=credentials.domain,
+            lmhash=credentials.lmhash,
+            nthash=credentials.nthash,
+        )
+
+
+def authenticate_smb(
+    credentials,
+    target,
+    port=445,
+    timeout=None,
+    auth_method=None,
+    offered_methods=None,
+):
+    """Authenticate over SMB and return a classified AuthResult.
+
+    When ``auth_method`` is auto, the credentials decide the first method
+    (Kerberos when Kerberos was requested, NTLM otherwise). A fallback is only
+    attempted when the server rejects the authentication mechanism itself.
+    """
+    if credentials.is_anonymous():
+        return AuthResult.success_result(
+            method=negotiate_auth_method(
+                credentials, auth_method, offered_methods
+            )
+            or AuthenticationMethod.NTLM,
+            target=target,
+            offered_methods=offered_methods,
+        )
+
+    if timeout is None:
+        timeout = getattr(credentials, "timeout", None)
+
+    methods = authentication_methods_to_try(
+        credentials, auth_method, offered_methods
+    )
+    if not methods:
+        return AuthResult.failure_result(
+            ValueError("No mutually supported authentication method"),
+            method=auth_method,
+            target=target,
+            category=AuthFailureCategory.PROTOCOL,
+            offered_methods=offered_methods,
+        )
+
+    last_result = None
+    for index, method in enumerate(methods):
+        smbClient = None
+        try:
+            connection_kwargs = {
+                "remoteName": target,
+                "remoteHost": target,
+                "sess_port": int(port),
+            }
+            if timeout is not None:
+                connection_kwargs["timeout"] = timeout
+            smbClient = SMBConnection(**connection_kwargs)
+            _smb_login(smbClient, credentials, method)
+        except Exception as error:
+            last_result = AuthResult.failure_result(
+                error,
+                method=method,
+                target=target,
+                offered_methods=offered_methods,
+            )
+            if smbClient is not None:
+                try:
+                    smbClient.close()
+                except Exception:
+                    pass
+            can_fallback = (
+                index < len(methods) - 1
+                and last_result.category == AuthFailureCategory.PROTOCOL
+                and is_authentication_mechanism_error(error)
+            )
+            if not can_fallback:
+                return last_result
+        else:
+            return AuthResult.success_result(
+                method=method,
+                target=target,
+                offered_methods=offered_methods,
+            )
+
+    return last_result
 
 
 def init_smb_session(args, domain, username, password, address, lmhash, nthash):
@@ -27,9 +135,15 @@ def init_smb_session(args, domain, username, password, address, lmhash, nthash):
         dialect_string = "SMBv2.1"
     reporter.print_info("%s dialect used" % dialect_string, verbose=True)
 
-    if args.k is True:
+    if getattr(args, "k", False) is True:
         smbClient.kerberosLogin(
-            username, password, domain, lmhash, nthash, args.aesKey, args.dc_ip
+            username,
+            password,
+            domain,
+            lmhash,
+            nthash,
+            getattr(args, "aesKey", None),
+            getattr(args, "dc_ip", None),
         )
     else:
         smbClient.login(username, password, domain, lmhash, nthash)
@@ -40,32 +154,73 @@ def init_smb_session(args, domain, username, password, address, lmhash, nthash):
     return smbClient
 
 
-def try_login(credentials, target, port=445):
+def try_login(
+    credentials,
+    target,
+    port=445,
+    timeout=None,
+    auth_method=None,
+    offered_methods=None,
+    return_result=False,
+):
     """Documentation for try_login"""
-    # Checking credentials if any
-    if not credentials.is_anonymous():
-        try:
-            smbClient = SMBConnection(
-                remoteName=target, remoteHost=target, sess_port=int(port)
-            )
-            smbClient.login(
-                user=credentials.username,
-                password=credentials.password,
-                domain=credentials.domain,
-                lmhash=credentials.lmhash,
-                nthash=credentials.nthash,
-            )
-        except Exception as e:
+    result = authenticate_smb(
+        credentials=credentials,
+        target=target,
+        port=port,
+        timeout=timeout,
+        auth_method=auth_method,
+        offered_methods=offered_methods,
+    )
+
+    try:
+        credentials.last_auth_result = result
+        credentials.last_auth_failure = (
+            result if not result.success else None
+        )
+    except Exception:
+        pass
+
+    if not result.success and not credentials.is_anonymous():
+        if result.category == AuthFailureCategory.CREDENTIALS:
             reporter.print_error(
                 "Could not login as '%s' with these credentials on '%s'."
                 % (credentials.username, target)
             )
-            reporter.print("  | Error: %s" % str(e))
-            return False
         else:
-            return True
-    else:
-        return True
+            reporter.print_error(
+                "Could not authenticate as '%s' on '%s'."
+                % (credentials.username, target)
+            )
+        reporter.print("  | Error: %s" % result.detail)
+        reporter.report_auth_failure(
+            target=target,
+            result=result,
+            context="SMB authentication",
+        )
+
+    if return_result:
+        return result
+    return result.success
+
+
+def try_login_detailed(
+    credentials,
+    target,
+    port=445,
+    timeout=None,
+    auth_method=None,
+    offered_methods=None,
+):
+    return try_login(
+        credentials=credentials,
+        target=target,
+        port=port,
+        timeout=timeout,
+        auth_method=auth_method,
+        offered_methods=offered_methods,
+        return_result=True,
+    )
 
 
 def list_remote_pipes(target, credentials, share="IPC$", maxdepth=-1):
@@ -76,15 +231,15 @@ def list_remote_pipes(target, credentials, share="IPC$", maxdepth=-1):
     try:
         smbClient = SMBConnection(target, target, sess_port=int(445))
         # dialect = smbClient.getDialect()
-        if credentials.doKerberos:
+        if negotiate_auth_method(credentials) == AuthenticationMethod.KERBEROS:
             smbClient.kerberosLogin(
                 credentials.username,
                 credentials.password,
                 credentials.domain,
                 credentials.lmhash,
                 credentials.nthash,
-                credentials.aesKey,
-                credentials.dc_ip,
+                getattr(credentials, "aesKey", None),
+                getattr(credentials, "kdcHost", None),
             )
         else:
             smbClient.login(
@@ -151,8 +306,12 @@ def can_connect_to_pipe(target, pipe, credentials, targetIp=None):
             nthash=credentials.nthash,
         )
 
-    if credentials.doKerberos:
-        __rpctransport.set_kerberos(credentials.doKerberos, kdcHost=credentials.kdcHost)
+    if negotiate_auth_method(credentials) == AuthenticationMethod.KERBEROS and hasattr(
+        __rpctransport, "set_kerberos"
+    ):
+        __rpctransport.set_kerberos(
+            True, kdcHost=getattr(credentials, "kdcHost", None)
+        )
     if targetIp is not None:
         __rpctransport.setRemoteHost(targetIp)
 
@@ -170,6 +329,13 @@ def can_connect_to_pipe(target, pipe, credentials, targetIp=None):
         reporter.print_error(
             "Something went wrong, check error status => %s" % str(e),
             prefix="         ",
+            verbose=True,
+        )
+        reporter.report_auth_failure(
+            target=target,
+            error=e,
+            method=negotiate_auth_method(credentials),
+            context="SMB named pipe connection",
             verbose=True,
         )
         return None
@@ -194,8 +360,12 @@ def can_bind_to_interface(target, pipe, credentials, uuid, version, targetIp=Non
             nthash=credentials.nthash,
         )
 
-    if credentials.doKerberos:
-        __rpctransport.set_kerberos(credentials.doKerberos, kdcHost=credentials.kdcHost)
+    if negotiate_auth_method(credentials) == AuthenticationMethod.KERBEROS and hasattr(
+        __rpctransport, "set_kerberos"
+    ):
+        __rpctransport.set_kerberos(
+            True, kdcHost=getattr(credentials, "kdcHost", None)
+        )
     if targetIp is not None:
         __rpctransport.setRemoteHost(targetIp)
 
@@ -215,6 +385,13 @@ def can_bind_to_interface(target, pipe, credentials, uuid, version, targetIp=Non
             prefix="         ",
             verbose=True,
         )
+        reporter.report_auth_failure(
+            target=target,
+            error=e,
+            method=negotiate_auth_method(credentials),
+            context="SMB interface bind",
+            verbose=True,
+        )
         return False
 
     reporter.print_in_progress(
@@ -230,6 +407,13 @@ def can_bind_to_interface(target, pipe, credentials, uuid, version, targetIp=Non
         reporter.print_error(
             "Something went wrong, check error status => %s" % str(e),
             prefix="         ",
+            verbose=True,
+        )
+        reporter.report_auth_failure(
+            target=target,
+            error=e,
+            method=negotiate_auth_method(credentials),
+            context="SMB interface bind",
             verbose=True,
         )
         if "STATUS_PIPE_DISCONNECTED" in str(e):

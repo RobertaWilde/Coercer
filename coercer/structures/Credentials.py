@@ -11,7 +11,17 @@ class Credentials(object):
     """
 
     def __init__(
-        self, username, password, domain, lmhash, nthash, doKerberos=False, kdcHost=None
+        self,
+        username,
+        password,
+        domain,
+        lmhash,
+        nthash,
+        doKerberos=False,
+        kdcHost=None,
+        aesKey=None,
+        auth_method=None,
+        timeout=None,
     ):
         super(Credentials, self).__init__()
         self.username = username
@@ -21,6 +31,9 @@ class Credentials(object):
         self.nthash = nthash
         self.doKerberos = doKerberos
         self.kdcHost = kdcHost
+        self.aesKey = aesKey
+        self.auth_method = auth_method
+        self.timeout = timeout
 
     def is_anonymous(self):
         """

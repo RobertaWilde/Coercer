@@ -29,6 +29,49 @@ banner = (
 )
 
 
+def add_authentication_options(parser_group):
+    """Add authentication negotiation options shared by all modes."""
+    parser_group.add_argument(
+        "--auth-method",
+        "--auth-protocol",
+        dest="auth_method",
+        default="auto",
+        choices=("auto", "ntlm", "kerberos"),
+        help="Authentication method to negotiate: auto, ntlm, or kerberos (default: auto).",
+    )
+    parser_group.add_argument(
+        "--auth-timeout",
+        dest="auth_timeout",
+        default=None,
+        type=int,
+        metavar="SECONDS",
+        help="Timeout for authentication attempts in seconds (default: library default).",
+    )
+    parser_group.add_argument(
+        "-k",
+        "--kerberos",
+        dest="use_kerberos",
+        default=False,
+        action="store_true",
+        help="Prefer Kerberos authentication (can be combined with -u/-p/--hashes).",
+    )
+    parser_group.add_argument(
+        "--aes-key",
+        dest="aes_key",
+        default=None,
+        metavar="HEXKEY",
+        help="AES key for Kerberos authentication (128 or 256 bits).",
+    )
+    parser_group.add_argument(
+        "--kdc-host",
+        "--kdcHost",
+        dest="kdc_host",
+        default=None,
+        metavar="KDC",
+        help="FQDN of the KDC used for Kerberos authentication.",
+    )
+
+
 def parseArgs():
     print(banner)
     parser = argparse.ArgumentParser(
@@ -202,6 +245,7 @@ def parseArgs():
         metavar="ip address",
         help="IP Address of the domain controller. If omitted it will use the domain part (FQDN) specified in the target parameter",
     )
+    add_authentication_options(mode_scan_credentials)
     # Targets source
     mode_scan_targets_source = mode_scan.add_mutually_exclusive_group(required=True)
     mode_scan_targets_source.add_argument(
@@ -393,6 +437,7 @@ def parseArgs():
         metavar="ip address",
         help="IP Address of the domain controller. If omitted it will use the domain part (FQDN) specified in the target parameter",
     )
+    add_authentication_options(mode_fuzz_credentials)
     # Targets source
     mode_fuzz_targets_source = mode_fuzz.add_mutually_exclusive_group(required=True)
     mode_fuzz_targets_source.add_argument(
@@ -553,6 +598,7 @@ def parseArgs():
         metavar="ip address",
         help="IP Address of the domain controller. If omitted it will use the domain part (FQDN) specified in the target parameter",
     )
+    add_authentication_options(mode_coerce_credentials)
     # Targets source
     mode_coerce_targets_source = mode_coerce.add_mutually_exclusive_group(required=True)
     mode_coerce_targets_source.add_argument(
@@ -720,6 +766,11 @@ def main():
         domain=options.domain,
         lmhash=lmhash,
         nthash=nthash,
+        doKerberos=options.use_kerberos,
+        kdcHost=options.kdc_host or options.dc_ip,
+        aesKey=options.aes_key,
+        auth_method=options.auth_method,
+        timeout=options.auth_timeout,
     )
 
     # Processing actions
@@ -733,7 +784,11 @@ def main():
             reporter.print_info("Scanning target %s" % target)
             # Checking credentials if any
             if "msrpc" not in options.filter_transport_name or try_login(
-                credentials, target
+                credentials,
+                target,
+                port=options.smb_port,
+                timeout=options.auth_timeout,
+                auth_method=options.auth_method,
             ):
                 try:
                     # Starting action
@@ -760,7 +815,11 @@ def main():
                 reporter.print_info("Scanning target %s" % target)
                 # Checking credentials if any
                 if "msrpc" not in options.filter_transport_name or try_login(
-                    credentials, target
+                    credentials,
+                    target,
+                    port=options.smb_port,
+                    timeout=options.auth_timeout,
+                    auth_method=options.auth_method,
                 ):
                     try:
                         # Starting action
@@ -795,7 +854,11 @@ def main():
                 reporter.print_info("Fuzzing target %s" % target)
                 # Checking credentials if any
                 if "msrpc" not in options.filter_transport_name or try_login(
-                    credentials, target
+                    credentials,
+                    target,
+                    port=options.smb_port,
+                    timeout=options.auth_timeout,
+                    auth_method=options.auth_method,
                 ):
                     try:
                         # Starting action

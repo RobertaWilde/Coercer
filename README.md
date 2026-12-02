@@ -29,6 +29,10 @@ To build a binary for Windows, download the `installer.ps1` script from this rep
     + [x] Export results in SQLite format (modes [scan](./documentation/Scan-mode.md) and [fuzz](./documentation/Fuzz-mode.md))
     + [x] Export results in JSON format (modes [scan](./documentation/Scan-mode.md) and [fuzz](./documentation/Fuzz-mode.md))
     + [x] Export results in XSLX format (modes [scan](./documentation/Scan-mode.md) and [fuzz](./documentation/Fuzz-mode.md))
+ - Authentication
+    + [x] Negotiates NTLM or Kerberos authentication (`--auth-method auto|ntlm|kerberos`, `-k`)
+    + [x] Classifies authentication failures as `protocol`, `credentials`, `permission`, `timeout`, or `unknown`
+    + [x] Prints the failure category and keeps unrecognised errors as `unknown` instead of blaming the credentials
 
 ## Installation
 
@@ -59,6 +63,33 @@ See the `argcomplete` README for how to enable tab completions.
    + Use [**fuzz** mode](./documentation/Fuzz-mode.md), example:
 
     https://user-images.githubusercontent.com/79218792/204373310-64f90835-b544-4760-b0a3-3071429b3940.mp4
+
+### Authentication method and failure classification
+
+Authentication options are available in all modes and are backward compatible
+with the existing CLI:
+
+```
+./Coercer.py coerce -u 'Administrator' -p 'Admin123!' --target 192.168.1.46 \
+    --listener-ip 192.168.1.17 --auth-method auto
+```
+
+`--auth-method` (alias `--auth-protocol`) accepts `auto`, `ntlm`, or
+`kerberos`. `auto` prefers Kerberos when `-k`/`--kerberos` is used and NTLM
+otherwise, falling back to the other mechanism only when the server rejects the
+authentication mechanism itself. `--auth-timeout SECONDS` configures the SMB
+authentication timeout.
+
+Failed authentication attempts are reported with a stable category:
+
+```
+[!] Authentication failure classified as 'credentials' (category=credentials, method=ntlm) during SMB authentication for target '192.168.1.46': ...
+```
+
+The categories are `protocol` (transport/RPC/authentication mechanism),
+`credentials` (bad logon data), `permission` (authenticated but access was
+denied), and `timeout`. Errors that cannot be mapped confidently are reported
+as `unknown` and are never reported as a credential failure.
 
 ---
 
